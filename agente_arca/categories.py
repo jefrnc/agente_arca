@@ -99,6 +99,12 @@ _RULES = (
         rate=0.10,
     ),
     CategoryRule(
+        SiRADIGCategory.INDUMENTARIA_EQUIPAMIENTO,
+        "Indumentaria y equipamiento de uso exclusivo en el trabajo",
+        rate=1.0,
+        keywords=(),
+    ),
+    CategoryRule(
         SiRADIGCategory.CASAS_PARTICULARES,
         "Personal de casas particulares",
         rate=1.0,

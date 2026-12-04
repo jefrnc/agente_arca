@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from ..categories import get_rule
 from ..models.automator import AutomatorBatchResult, AutomatorItemResult
 from ..models.invoice import InvoiceData, SiRADIGCategory
 from ..utils.logger import logger
@@ -34,35 +35,6 @@ MONTHS = (
     "Noviembre",
     "Diciembre",
 )
-NEW_RECEIPT = "input[value='Alta de Comprobante']"
-
-
-def _amount(value: Any) -> str:
-    return f"{float(value or 0.0):.2f}"
-
-
-def _fill_receipt(page: Any, item: dict[str, Any]) -> None:
-    if item.get("point_of_sale"):
-        page.fill("input#puntoVenta", str(item["point_of_sale"]))
-    if item.get("receipt_number"):
-        page.fill("input#nroComprobante", str(item["receipt_number"]))
-    if item.get("issue_date"):
-        page.fill("input#fechaEmision", item["issue_date"])
-    page.fill("input#montoTotal", _amount(item.get("total_amount")))
-
-
-def _fill_medical(page: Any, item: dict[str, Any]) -> None:
-    page.click("text=Médicos y Paramédicos", timeout=5000)
-    page.click(NEW_RECEIPT, timeout=5000)
-    page.fill("input#cuitPrestador", item["vendor_cuit"])
-    page.click("input#btnBuscarPrestador")
-    page.wait_for_load_state("networkidle")
-    page.select_option("select#tipoComprobante", item["receipt_type"])
-    _fill_receipt(page, item)
-    if item.get("reimbursed_amount"):
-        page.fill("input#montoReintegro", _amount(item["reimbursed_amount"]))
-    if item.get("beneficiary_cuil"):
-        page.select_option("select#cuitBeneficiario", item["beneficiary_cuil"])
 
 
 RECEIPT_TYPE_CODES = {
@@ -78,30 +50,30 @@ RECEIPT_TYPE_CODES = {
 }
 
 
+def _amount(value: Any) -> str:
+    return f"{float(value or 0.0):.2f}"
+
+
 def _form_date(iso: str) -> str:
     year, month, day = iso.split("-")
     return f"{day}/{month}/{year}"
 
 
-def _fill_education(page: Any, item: dict[str, Any]) -> None:
-    """Gastos de Educación: one entry per institution, month and family member, with its receipt."""
+def _open_vendor_form(page: Any, form: str, item: dict[str, Any]) -> None:
     if item["receipt_type"] not in RECEIPT_TYPE_CODES:
         raise ValueError(f"SiRADIG does not accept receipt type {item['receipt_type']} here.")
-    if not item.get("beneficiary_cuil"):
-        raise ValueError("Education expenses need the family member (beneficiary_cuil).")
-
-    page.goto(f"{page.url.rsplit('/', 1)[0]}/verGastosEducacion.do")
+    page.goto(f"{page.url.rsplit('/', 1)[0]}/{form}")
     page.wait_for_selector("#numeroDoc")
     page.fill("#numeroDoc", item["vendor_cuit"])
     page.dispatch_event("#numeroDoc", "change")
     page.wait_for_function("document.getElementById('razonSocial').value !== ''", timeout=15000)
-    page.select_option("#idTipoGasto", "1")
+
+
+def _select_month(page: Any, item: dict[str, Any]) -> None:
     page.select_option("#mesDesde", str(int(item["issue_date"][5:7])))
 
-    page.click("#btn_seleccion_familiar")
-    page.locator("#tabla_cargas_familia tr", has_text=item["beneficiary_cuil"]).locator("input[type=radio]").check()
-    page.locator(".ui-dialog:visible button", has_text="Aceptar").click()
 
+def _add_receipt(page: Any, item: dict[str, Any], reimbursed: bool = False) -> None:
     page.click("#btn_alta_comprobante")
     page.fill("#cmpFechaEmision", _form_date(item["issue_date"]))
     # Clicking the title closes the date picker; Escape would close the whole dialog.
@@ -110,31 +82,45 @@ def _fill_education(page: Any, item: dict[str, Any]) -> None:
     page.fill("#cmpPuntoVenta", str(item["point_of_sale"]))
     page.fill("#cmpNumero", str(item["receipt_number"]))
     page.fill("#cmpMontoFacturado", _amount(item.get("total_amount")).replace(".", ","))
+    if reimbursed:
+        # Mandatory in the medical form, zero included.
+        page.fill("#cmpMontoReintegrado", _amount(item.get("reimbursed_amount")).replace(".", ","))
     page.locator(".ui-dialog:visible button", has_text="Agregar").click()
     page.wait_for_function("document.getElementById('montoTotal').value !== ''", timeout=10000)
 
 
-def _fill_rental(page: Any, item: dict[str, Any]) -> None:
-    page.click("text=Alquiler de inmuebles destinados a casa habitación", timeout=5000)
-    page.click(NEW_RECEIPT, timeout=5000)
-    page.fill("input#cuitLocador", item["vendor_cuit"])
-    _fill_receipt(page, item)
+def _fill_medical(page: Any, item: dict[str, Any]) -> None:
+    _open_vendor_form(page, "verGastosMedicos.do", item)
+    _select_month(page, item)
+    _add_receipt(page, item, reimbursed=True)
 
 
-def _fill_domestic_service(page: Any, item: dict[str, Any]) -> None:
-    page.click("text=Personal de Casas Particulares", timeout=5000)
-    page.click(NEW_RECEIPT, timeout=5000)
-    page.fill("input#cuitTrabajador", item["vendor_cuit"])
-    page.fill("input#montoAportes", _amount(item.get("total_amount")))
+def _fill_education(page: Any, item: dict[str, Any]) -> None:
+    """One entry per institution, month and family member, with its receipt."""
+    if not item.get("beneficiary_cuil"):
+        raise ValueError("Education expenses need the family member (beneficiary_cuil).")
+    _open_vendor_form(page, "verGastosEducacion.do", item)
+    page.select_option("#idTipoGasto", "1")
+    _select_month(page, item)
+    page.click("#btn_seleccion_familiar")
+    page.locator("#tabla_cargas_familia tr", has_text=item["beneficiary_cuil"]).locator("input[type=radio]").check()
+    page.locator(".ui-dialog:visible button", has_text="Aceptar").click()
+    _add_receipt(page, item)
+
+
+def _fill_work_equipment(page: Any, item: dict[str, Any]) -> None:
+    clothing = "indument" in (item.get("concept_description") or "").lower()
+    _open_vendor_form(page, "verGastosInduEquip.do", item)
+    page.select_option("#idConcepto", "1" if clothing else "2")
+    _select_month(page, item)
+    _add_receipt(page, item)
 
 
 # Categories without an entry here are reported as FAILED instead of being loaded elsewhere.
 FORM_FILLERS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     SiRADIGCategory.MEDICO_PARAMEDICO.value: _fill_medical,
-    SiRADIGCategory.CUOTA_MEDICO_ASSIST.value: _fill_medical,
     SiRADIGCategory.GASTOS_EDUCACION.value: _fill_education,
-    SiRADIGCategory.ALQUILER_HABITACION.value: _fill_rental,
-    SiRADIGCategory.CASAS_PARTICULARES.value: _fill_domestic_service,
+    SiRADIGCategory.INDUMENTARIA_EQUIPAMIENTO.value: _fill_work_equipment,
 }
 
 
@@ -198,7 +184,12 @@ class SiRADIGAutomator:
             status="FAILED",
         )
         month = int(invoice.issue_date[5:7]) if invoice.issue_date else 0
-        if (invoice.vendor_cuit, month, round(invoice.total_amount, 2)) in existing:
+        # The draft lists medical expenses by their deductible share, not by the invoice total.
+        listed = round(invoice.total_amount * get_rule(category).rate, 2) if category != "UNKNOWN" else 0.0
+        if {
+            (invoice.vendor_cuit, month, round(invoice.total_amount, 2)),
+            (invoice.vendor_cuit, month, listed),
+        } & existing:
             result.status = "ALREADY_IN_DRAFT"
             return result
         filler = FORM_FILLERS.get(category)

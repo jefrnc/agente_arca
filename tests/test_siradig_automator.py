@@ -137,6 +137,39 @@ class TestSiRADIGAutomator(unittest.TestCase):
         self.assertIn("Período inconsistente", res.items[1].error)
         self.assertFalse(res.success)
 
+    def test_medical_and_equipment_forms(self):
+        from agente_arca.browser.siradig_automator import _fill_medical, _fill_work_equipment
+
+        page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuDeducciones.do"
+        _fill_medical(page, {**_valid_invoice_dict("MEDICO_PARAMEDICO"), "receipt_type": "FACTURA_C"})
+        page.goto.assert_called_once_with("https://siradig.example/radig/jsp/verGastosMedicos.do")
+        page.fill.assert_any_call("#cmpMontoReintegrado", "0,00")
+        self.assertEqual(dict(c.args for c in page.select_option.call_args_list), {"#mesDesde": "3", "#cmpTipo": "11"})
+
+        page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuDeducciones.do"
+        _fill_work_equipment(page, _valid_invoice_dict("INDUMENTARIA_EQUIPAMIENTO"))
+        page.goto.assert_called_once_with("https://siradig.example/radig/jsp/verGastosInduEquip.do")
+        self.assertEqual(dict(c.args for c in page.select_option.call_args_list)["#idConcepto"], "2")
+
+        with self.assertRaises(ValueError):
+            _fill_medical(mock.MagicMock(), {**_valid_invoice_dict(), "receipt_type": "FACTURA_A"})
+
+    @mock.patch("agente_arca.browser.siradig_automator.sync_playwright")
+    def test_medical_entry_in_draft_is_matched_by_its_deductible_share(self, mock_pw):
+        page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuEmpleado.do"
+        page.inner_text.return_value = "Período 2026"
+        page.expect_popup.return_value.__enter__.return_value = SimpleNamespace(value=page)
+        page.eval_on_selector_all.return_value = [["30117368544", "CONSULTORIO", "Marzo", "58100.20", "", ""]]
+        browser = mock.MagicMock()
+        browser.new_context.return_value.new_page.return_value = page
+        mock_pw.return_value.__enter__.return_value.chromium.launch.return_value = browser
+
+        res = self._make_automator().run_draft_upload(2026, [_valid_invoice_dict("MEDICO_PARAMEDICO")])
+        self.assertEqual(res.items[0].status, "ALREADY_IN_DRAFT")
+
     def test_education_needs_the_family_member(self):
         from agente_arca.browser.siradig_automator import _fill_education
 

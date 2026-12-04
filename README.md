@@ -174,9 +174,8 @@ ruff check . && ruff format .
 CI runs both on every push and pull request.
 
 Checked against the live site: login, navigation to SiRADIG, the download of sent forms, the family
-dependent form and the education expenses form. The forms of the other categories (medical, rent, domestic
-service) in `browser/siradig_automator.py` are only covered by tests with a mocked browser: run them with
-`--dry-run` and a visible window before relying on them.
+dependent form and the forms for education, medical expenses and work clothing and equipment. Categories
+without a verified form are reported as failed for manual loading instead of being guessed.
 
 ## License
 

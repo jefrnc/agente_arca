@@ -73,6 +73,7 @@ class F572Data(BaseModel):
 
 CONCEPT_CATEGORIES = (
     ("educaci", SiRADIGCategory.GASTOS_EDUCACION),
+    ("indumentaria", SiRADIGCategory.INDUMENTARIA_EQUIPAMIENTO),
     ("dico asistencial", SiRADIGCategory.CUOTA_MEDICO_ASSIST),
     ("dicos y param", SiRADIGCategory.MEDICO_PARAMEDICO),
     ("alquiler", SiRADIGCategory.ALQUILER_HABITACION),
