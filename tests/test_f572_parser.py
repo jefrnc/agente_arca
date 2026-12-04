@@ -1,12 +1,8 @@
-"""
-Unit tests for F.572 parser, safe env updates, and duplicate detection.
-"""
-
 import os
 import unittest
 
-from src.models.f572 import DependentModel, F572Data
-from src.parser.f572_parser import is_invoice_already_in_f572, sync_f572_to_env
+from agente_arca.models.f572 import DependentModel, F572Data
+from agente_arca.parser.f572_parser import is_invoice_already_in_f572, sync_f572_to_env
 
 
 class TestF572Parser(unittest.TestCase):
@@ -34,7 +30,8 @@ class TestF572Parser(unittest.TestCase):
 
         self.assertIn("CUSTOM_VAR=keep_me", content)
         self.assertIn("BROWSER_HEADLESS=false", content)
-        self.assertIn("ARCA_CUIL=20123456789", content)
+        self.assertIn("TAXPAYER_CUIT=20123456789", content)
+        self.assertNotIn("ARCA_CUIL", content)
         self.assertIn("DEPENDENT_1_CUIT=20551234569", content)
 
         if os.path.exists(test_env_path):

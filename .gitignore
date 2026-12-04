@@ -1,40 +1,36 @@
-# Environment Variables & Secrets (CRITICAL PROTECTION)
+# Secrets
 .env
 *.env
 !.env.example
-.env.local
-.env.production
+.auth/
 
-# Agents logs & conversations
-.agents/
+# Taxpayer data: invoices, F.572 exports and their extractions
+invoices/*
+!invoices/.gitkeep
+vistaprevia/*
+!vistaprevia/README.md
+history/
+screenshots/
+downloads/
+output/
 
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-ENV/
+*.egg-info/
+build/
+dist/
 .venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Browser Automation & Screenshots/Traces
+# Tools
+.agents/
 playwright-report/
 test-results/
-screenshots/
-downloads/
-.auth/
-
-# IDE & OS Files
 .DS_Store
 .vscode/
 .idea/
-
-# Invoices data storage (sample confidential PDFs)
-invoices/private/
-output/
-
-# Vista Previa (user's confidential PDFs)
-vistaprevia/*.pdf
-

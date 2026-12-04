@@ -1,8 +1,3 @@
-"""
-CLI integration tests: exercise main.collect_validated_invoices and cmd_validate_and_compute
-with real temp directories and sample JSON files (no browser involved).
-"""
-
 import argparse
 import json
 import os
@@ -10,8 +5,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import main
-from main import cmd_upload_draft, cmd_validate_and_compute, collect_validated_invoices
+from agente_arca import cli as main
+from agente_arca.cli import cmd_upload_draft, cmd_validate_and_compute, collect_validated_invoices
 
 # Modulo-11-valid sample CUITs (see .env.example)
 TAXPAYER_CUIT = "20780009188"
@@ -121,6 +116,48 @@ class TestCliIntegration(unittest.TestCase):
             self.assertEqual(summary["total_invoices_evaluated"], 2)
             self.assertIn("GASTOS_EDUCACION", summary["category_breakdown"])
             self.assertIn("MEDICO_PARAMEDICO", summary["category_breakdown"])
+
+    def test_fiscal_year_falls_back_to_env(self):
+        args = argparse.Namespace(fiscal_year=None)
+        with mock.patch.dict(os.environ, {"FISCAL_YEAR": "2025"}), mock.patch.object(main, "get_settings") as get:
+            get.return_value.fiscal_year = 2025
+            self.assertEqual(main._fiscal_year(args), 2025)
+        self.assertIsNone(main.build_parser().parse_args(["validate"]).fiscal_year)
+
+    def test_failed_upload_returns_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vp_dir = os.path.join(tmp, "vistaprevia")
+            inv_dir = os.path.join(tmp, "invoices")
+            os.makedirs(vp_dir)
+            os.makedirs(inv_dir)
+            _write_json(inv_dir, "colegio.json", _invoice_json(VENDOR_COLEGIO, 4, 13000, 90000.00, "GASTOS_EDUCACION"))
+            with mock.patch.object(main.SiRADIGAutomator, "run_draft_upload") as mock_upload:
+                mock_upload.return_value = mock.MagicMock(success=False, saved_count=0, processed_count=1, error="x")
+                self.assertEqual(cmd_upload_draft(self._make_args(vp_dir, inv_dir)), 1)
+
+    def test_pipeline_from_pdf_to_summary(self):
+        try:
+            from tests.test_invoice_parser import write_invoice_pdf
+        except ImportError:
+            self.skipTest("PyMuPDF not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            vp_dir = os.path.join(tmp, "vistaprevia")
+            inv_dir = os.path.join(tmp, "invoices")
+            out_json = os.path.join(tmp, "summary.json")
+            os.makedirs(vp_dir)
+            os.makedirs(inv_dir)
+            try:
+                write_invoice_pdf(os.path.join(inv_dir, "factura.pdf"))
+            except ImportError:
+                self.skipTest("PyMuPDF not installed")
+
+            argv = ["--vistaprevia-dir", vp_dir, "--invoices-dir", inv_dir, "--fiscal-year", "2026"]
+            rc = main.main([*argv, "pipeline", "--output-json", out_json])
+
+            self.assertEqual(rc, 0)
+            with open(out_json, encoding="utf-8") as f:
+                summary = json.load(f)
+            self.assertEqual(summary["total_computable_deductions"], 20000.00)
 
     def test_no_eligible_invoices_returns_zero(self):
         with tempfile.TemporaryDirectory() as tmp:

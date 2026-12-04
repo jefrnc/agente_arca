@@ -1,14 +1,10 @@
-"""
-Comprehensive validator and integration test suite for ARCA agent.
-"""
-
 import os
 import unittest
 from pathlib import Path
 
-from src.engine.deduction_calculator import compute_deduction
-from src.parser.f572_parser import is_invoice_already_in_f572, sync_f572_to_env
-from src.validator.legal_validator import validate_cuit, validate_invoice_detailed
+from agente_arca.engine.deduction_calculator import compute_deduction
+from agente_arca.parser.f572_parser import is_invoice_already_in_f572, sync_f572_to_env
+from agente_arca.validator.legal_validator import validate_cuit, validate_invoice_detailed
 
 
 class TestARCAValidator(unittest.TestCase):
@@ -28,6 +24,7 @@ class TestARCAValidator(unittest.TestCase):
             "total_amount": 45000.00,
             "reimbursed_amount": 10000.00,
             "beneficiary_cuil": "20456789014",
+            "suggested_category": "GASTOS_EDUCACION",
         }
         dependents = [
             {
@@ -44,7 +41,7 @@ class TestARCAValidator(unittest.TestCase):
         self.assertEqual(len(result.errors), 0)
 
     def test_compute_deduction_medical(self):
-        invoice = {"invoice_id": "INV-001", "total_amount": 50000.00, "reimbursed_amount": 10000.00}
+        invoice = {"total_amount": 50000.00, "reimbursed_amount": 10000.00}
         res = compute_deduction(invoice, "MEDICO_PARAMEDICO")
         self.assertEqual(res.net_out_of_pocket, 40000.00)
         self.assertEqual(res.deductible_rate, 0.40)

@@ -1,12 +1,8 @@
-"""
-Unit tests for legal validator module across all Argentine CUIT prefixes and RG 4003 rules.
-"""
-
 import unittest
 
-from src.models.f572 import DependentModel
-from src.models.invoice import InvoiceData, ReceiptType, SiRADIGCategory
-from src.validator.legal_validator import validate_cuit, validate_invoice_detailed
+from agente_arca.models.f572 import DependentModel
+from agente_arca.models.invoice import InvoiceData, ReceiptType, SiRADIGCategory
+from agente_arca.validator.legal_validator import validate_cuit, validate_invoice_detailed
 
 
 class TestLegalValidator(unittest.TestCase):
@@ -75,6 +71,41 @@ class TestLegalValidator(unittest.TestCase):
         res = validate_invoice_detailed(invoice, dependents, 2026)
         self.assertFalse(res.is_valid)
         self.assertTrue(any("not registered" in err.lower() for err in res.errors))
+
+    def _invoice(self, **overrides) -> InvoiceData:
+        data = {
+            "vendor_cuit": "30711234566",
+            "point_of_sale": 1,
+            "receipt_number": 100,
+            "issue_date": "2026-05-10",
+            "total_amount": 50000.0,
+            "suggested_category": SiRADIGCategory.MEDICO_PARAMEDICO,
+        }
+        return InvoiceData(**{**data, **overrides})
+
+    def test_taxpayer_own_expense_is_valid(self):
+        dependents = [DependentModel(cuit="20551234569", birth_date="2018-04-12")]
+        res = validate_invoice_detailed(
+            self._invoice(beneficiary_cuil="20123456786"), dependents, 2026, taxpayer_cuit="20-12345678-6"
+        )
+        self.assertTrue(res.is_valid, res.errors)
+
+    def test_unknown_category_is_rejected(self):
+        res = validate_invoice_detailed(self._invoice(suggested_category=SiRADIGCategory.UNKNOWN), [], 2026)
+        self.assertFalse(res.is_valid)
+        self.assertEqual([d.error_code for d in res.details if d.severity == "ERROR"], ["UNKNOWN_CATEGORY"])
+
+    def test_education_requires_a_dependent(self):
+        own = self._invoice(suggested_category=SiRADIGCategory.GASTOS_EDUCACION, beneficiary_cuil="20123456786")
+        self.assertFalse(validate_invoice_detailed(own, [], 2026, taxpayer_cuit="20123456786").is_valid)
+        missing = self._invoice(suggested_category=SiRADIGCategory.GASTOS_EDUCACION)
+        res = validate_invoice_detailed(missing, [], 2026)
+        self.assertTrue(res.is_valid)
+        self.assertEqual(len(res.warnings), 2)
+
+    def test_verifier_digit_ten_is_invalid(self):
+        self.assertFalse(validate_cuit("20100000059"))
+        self.assertFalse(validate_cuit("20100000050"))
 
 
 if __name__ == "__main__":

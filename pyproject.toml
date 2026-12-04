@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agente-arca"
-version = "0.1.0"
-description = "ARCA / AFIP SiRADIG F.572 Web automation agent: parse, validate, compute deductions and upload drafts."
+version = "0.2.0"
+description = "SiRADIG F.572 deductions assistant: extract invoices, validate, compute caps, upload drafts. CLI and MCP server."
 readme = "README.md"
 authors = [
     { name = "Gabriel Benselum" },
@@ -22,27 +22,35 @@ requires-python = ">=3.10"
 dependencies = [
     "python-dotenv>=1.0.0",
     "pydantic>=2.0.0",
-    "playwright>=1.40.0",
     "pypdf>=3.0.0",
+    "mcp>=2.0.0",
+]
+
+[project.scripts]
+agente-arca = "agente_arca.cli:main"
+agente-arca-mcp = "agente_arca.mcp_server:main"
+
+[project.optional-dependencies]
+browser = ["playwright>=1.40.0"]
+ocr = [
     "pillow>=10.0.0",
     "pytesseract>=0.3.10",
     "PyMuPDF>=1.23.0",
 ]
-
-[project.optional-dependencies]
 dev = [
+    "agente-arca[browser,ocr]",
     "pytest>=7.4.0",
     "ruff>=0.6.0",
     "mypy>=1.10.0",
 ]
 
 [tool.setuptools.packages.find]
-include = ["src*", "config*"]
+include = ["agente_arca*"]
 
 [tool.ruff]
 target-version = "py310"
 line-length = 120
-src = ["src", "config", "tests"]
+src = ["agente_arca", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "SIM", "RUF"]
@@ -51,7 +59,7 @@ select = ["E", "F", "W", "I", "UP", "SIM", "RUF"]
 ignore = ["BLE001", "SIM102"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src", "config"]
+known-first-party = ["agente_arca"]
 
 [tool.mypy]
 python_version = "3.10"

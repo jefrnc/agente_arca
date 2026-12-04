@@ -1,11 +1,7 @@
-"""
-Unit tests for Pydantic models in src/models/.
-"""
-
 import unittest
 
-from src.models.f572 import DependentModel, F572Data
-from src.models.invoice import InvoiceData, SiRADIGCategory
+from agente_arca.models.f572 import DependentModel, F572Data
+from agente_arca.models.invoice import InvoiceData, SiRADIGCategory
 
 
 class TestModels(unittest.TestCase):

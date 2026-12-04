@@ -1,2 +1,2 @@
-# Place your official F.572 "Vista Previa" or "Borrador" PDF export from ARCA SiRADIG in this directory.
-# The agent will parse it into JSON and use it to prevent loading duplicate invoices into SiRADIG.
+Place the F.572 "Vista Previa" PDF exported from SiRADIG here. `agente-arca sync-f572` extracts it to JSON
+and uses it to skip invoices that are already loaded. Everything in this folder except this file is git-ignored.

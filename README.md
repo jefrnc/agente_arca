@@ -1,163 +1,158 @@
-# ARCA / AFIP SiRADIG F.572 Web Automation Agent 🇦🇷
+# agente_arca
 
-This repository equips the **Antigravity AI Agent** with the skill to parse, legally validate, deduplicate, compute annual fiscal caps (under **RG 4003/17**), and load tax deduction invoices (*facturas*) into **ARCA / AFIP - SiRADIG Trabajador (Formulario 572 Web)** strictly in **Draft mode** (`Borrador`).
+Assistant for the Argentine income tax form **F.572 Web (SiRADIG - Trabajador)**. It extracts deduction
+invoices, validates them, computes the deductible amount of each one against its annual cap, and can load
+them into SiRADIG as **draft**. It never submits the form to the employer.
 
----
+It can be used as a CLI or as an MCP server from an LLM client.
 
-## 📊 Complete Automation & Validation Workflow
+## Install
 
-```mermaid
-flowchart TD
-    subgraph Step1["Step 1: F.572 Ingestion & Safe .env Sync"]
-        A[📄 F.572 PDF in vistaprevia/] --> B[src/parser/f572_parser.py]
-        B --> C[💾 Extract to vistaprevia/F572_XXXX.json]
-        B --> C2[⚡ Non-Destructive Auto-sync into .env]
-    end
-
-    subgraph Step2["Step 2: Candidate Invoice Ingestion"]
-        D[🧾 Invoice PDF in invoices/] --> E[src/parser/invoice_parser.py]
-        E --> E2[OCR / pypdf Hybrid Parser]
-        E2 --> F[💾 Extract to invoices/invoice_XXXX.json]
-    end
-
-    C --> G{Already in F.572?}
-    F --> G
-
-    G -- Yes (Duplicate) --> H[🚫 Skip Invoice & Log ALREADY_LOADED]
-    G -- No (New Bill) --> I[⚖️ Legal Validator]
-
-    subgraph Step3["Step 3: ARCA Legal Validation & Deduction Engine"]
-        I --> I1[Check CUIT Modulo 11 for all Prefixes]
-        I --> I2[Verify CAE / CAEA & Dates]
-        I --> I3[Cross-reference Dependents & Age in .env]
-        I1 & I2 & I3 --> J[🧮 Compute Deductions & RG 4003/17 Caps]
-    end
-
-    J --> K[🌐 Playwright Browser Automator]
-
-    subgraph Step4["Step 4: ARCA SiRADIG Draft Load"]
-        K --> L[Login to ARCA with .env Credentials]
-        L --> M[Navigate to SiRADIG Trabajador F.572]
-        M --> N[Fill Deduction Category Fields & Beneficiary]
-        N --> O[💾 Click 'Guardar' - STRICT DRAFT MODE ONLY]
-        O --> P[📸 Capture Step Screenshots for Audit]
-        P --> Q[✅ Draft Ready for User Review]
-    end
-```
-
----
-
-## 🚀 Quick Setup & Usage
-
-### 1. Configure Environment Credentials
-Copy `.env.example` to `.env`:
-```bash
-cp .env.example .env
-```
-Fill in your credentials in `.env` (it is protected by `.gitignore`):
-```env
-ARCA_CUIL=20123456789
-ARCA_CLAVE_FISCAL=TuClaveFiscalSegura
-TAXPAYER_NAME=Juan Perez
-FISCAL_YEAR=2026
-
-# Dependents (Hijos / Hijas)
-DEPENDENT_1_FIRST_NAME=Mateo
-DEPENDENT_1_LAST_NAME=Perez
-DEPENDENT_1_CUIT=20551234569
-DEPENDENT_1_RELATIONSHIP=HIJO
-DEPENDENT_1_BIRTH_DATE=2018-04-12
-```
-
-### 2. Install Dependencies
-```bash
-pip install -r requirements.txt
-playwright install chromium
-```
-
----
-
-## 💻 CLI Commands
-
-Run the full end-to-end pipeline or individual steps using `main.py`:
-
-> ⚠️ **Fiscal caps (MNI/GNA)**: Values for fiscal years 2025–2026 in
-> `src/engine/deduction_calculator.py` (`FISCAL_YEAR_DEFAULT_CAPS`) are **IPC projections,
-> not official AFIP figures**. The engine logs a warning whenever estimated caps are used.
-> Override them via `custom_caps` / config once AFIP publishes the official values.
+Requires Python 3.10 or newer.
 
 ```bash
-# 1. Sync F.572 export PDF to .env safely (preserves comments)
-python main.py sync-f572
-
-# 2. Extract structured JSON from candidate invoices
-python main.py parse-invoices
-
-# 3. Validate invoices & compute RG 4003/17 annual caps
-python main.py validate --output-json summary.json
-
-# 4. Upload valid drafts into SiRADIG (Interactive / Visual)
-python main.py upload-draft
-
-# 5. Run full pipeline end-to-end
-python main.py pipeline --upload-draft
+git clone https://github.com/jefrnc/agente_arca.git
+cd agente_arca
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"          # everything, including OCR, browser and test tools
+cp .env.example .env             # then fill in your data
 ```
 
----
+For a lighter install use `pip install -e .` (engine, CLI and MCP server) and add `[ocr]` or `[browser]`
+when needed.
 
-## 🔌 MCP Server (Model Context Protocol)
+**Scanned invoices** need the Tesseract program with Spanish data. Electronic invoices from ARCA carry text
+and do not need it.
 
-To connect this agent to Claude, Gemini, or Antigravity via MCP:
+| OS | Command |
+| --- | --- |
+| Debian / Ubuntu | `sudo apt install tesseract-ocr tesseract-ocr-spa` |
+| macOS | `brew install tesseract tesseract-lang` |
+| Windows | `winget install UB-Mannheim.TesseractOCR` |
 
-```bash
-python src/mcp/server.py
+On Windows the installer only ships English. Download
+[`spa.traineddata`](https://github.com/tesseract-ocr/tessdata_fast/raw/main/spa.traineddata) into the
+`tessdata` folder of the install, or into any folder that also holds `eng.traineddata` and point
+`TESSDATA_PREFIX` to it. The binary is found on the PATH or in its default folder; set `TESSERACT_CMD` if it
+lives elsewhere. Without Spanish data OCR still runs in English with a warning.
+
+**The SiRADIG upload** needs a browser: `playwright install chromium`.
+
+Check the setup with `pytest`: every test should pass, and the OCR test is skipped only when Tesseract is
+missing.
+
+## Workflow
+
+1. Put the F.572 "Vista Previa" PDF in `vistaprevia/` and the invoices (PDF or image) in `invoices/`.
+   Both folders are git-ignored.
+2. `agente-arca sync-f572` reads the export, writes taxpayer and dependents to `.env` and records which
+   deductions are already loaded.
+3. `agente-arca parse-invoices` writes one JSON per invoice. Extraction is heuristic: review each JSON,
+   especially `total_amount`, `suggested_category` and `beneficiary_cuil`. Existing JSON files are kept on
+   later runs; use `--force` to re-extract.
+4. `agente-arca validate` skips duplicates, rejects invalid invoices and prints the computation.
+5. `agente-arca upload-draft` loads the valid ones into SiRADIG and saves them as draft.
+
+`agente-arca pipeline [--upload-draft]` runs the steps in order. Use `--fiscal-year` to override
+`FISCAL_YEAR`.
+
+## History of previous years
+
+`agente-arca download-f572` logs in to SiRADIG, opens "Consulta de Formularios Enviados" and archives the
+latest presentation of every fiscal year in `history/`: the PDF and its extraction as JSON (employer,
+dependents and every amount declared, by concept, vendor and month). It only reads; nothing is changed in
+SiRADIG. Use `--years 2024 2025` to limit it. The folder is git-ignored.
+
+- `agente-arca history` prints the archived years.
+- `agente-arca plan-year` builds the carry-over for the next year from the latest archived one: dependents
+  with what to review (children turning 18, partial periods, end dates) and the vendors declared in three
+  or more months, which are expected again.
+
+Each concept is checked against the total printed in the form, and a difference is reported as a warning.
+Forms from 2022 and earlier use a layout where some amounts are attributed to the wrong concept; the
+warning tells which totals to distrust.
+
+## Deduction rules
+
+| Category | Deductible | Annual cap |
+| --- | --- | --- |
+| `GASTOS_EDUCACION` | 100% | 40% of the ganancia no imponible (GNI) |
+| `MEDICO_PARAMEDICO` | 40% of what was not reimbursed | 5% of net income |
+| `CUOTA_MEDICO_ASSIST` | 100% | 5% of net income |
+| `DONACIONES` | 100% | 5% of net income |
+| `ALQUILER_HABITACION` | 40% | GNI |
+| `ALQUILER_ADICIONAL_10` | 10% (registered lease) | - |
+| `CASAS_PARTICULARES` | 100% | GNI |
+| `SEGUROS_VIDA_RETIRO` | 100% | amount published per year |
+| `INTERES_HIPOTECARIO` | 100% | $20,000 |
+| `GASTOS_SEPELIO` | 100% | $996.23 |
+
+Rules live in `agente_arca/categories.py`; the yearly amounts (GNI, insurance cap) in
+`agente_arca/engine/fiscal_parameters.py`, taken from ARCA's published tables. A fiscal year without an
+entry there is an error, not an estimate.
+
+The 5% caps depend on the taxpayer's annual net income, which the employer knows at settlement. Set
+`TAXPAYER_ANNUAL_NET_INCOME` to have them applied; otherwise the result is flagged
+`requires_employer_cap_check`. Credit notes subtract from their category.
+
+## MCP server
+
+```json
+{
+  "mcpServers": {
+    "agente-arca": { "command": "agente-arca-mcp", "cwd": "/path/to/agente_arca" }
+  }
+}
 ```
 
-Exposes 4 standard tools:
-1. `parse_and_extract_invoice`: Extracts tax details from PDF/images.
-2. `validate_deduction_eligibility`: Validates CUIT, CAE, dates, and dependent relations.
-3. `compute_deductions_engine`: Computes deductible amount and enforces annual MNI/GNA caps.
-4. `generate_siradig_payload`: Compiles all deductions into standard SiRADIG JSON payload.
+| Tool | Purpose |
+| --- | --- |
+| `parse_and_extract_invoice` | Extract an invoice from a file path or raw text |
+| `validate_deduction_eligibility` | Validate CUITs, receipt data, period, category and beneficiary |
+| `compute_deductions_engine` | Deductible amount of one invoice |
+| `compute_annual_summary` | All invoices of a year with cumulative caps |
+| `generate_siradig_payload` | Draft payload for the F.572 |
+| `list_deduction_categories` | Rates and caps for a fiscal year |
+| `list_fiscal_history` | Archived years with dependents and concept totals |
+| `get_fiscal_year_form` | Full archived F.572 of a year |
+| `plan_next_fiscal_year` | Carry-over plan for the following year |
+| `compare_fiscal_years` | Differences between two archived years |
 
----
+The server reads defaults (fiscal year, dependents, taxpayer) from the `.env` in its working directory. It
+does not log in to ARCA: the upload and the download of sent forms are only available from the CLI, and the
+history tools read what the CLI archived.
 
-## 📁 Repository Structure
+## Layout
 
 ```
 agente_arca/
-├── LICENSE                   # MIT License
-├── .env.example              # Credentials and dependents template
-├── .env                      # Local secret variables (Git-ignored)
-├── .gitignore                # Git protection rules
-├── main.py                   # Standalone CLI orchestrator
-├── SKILL.md                  # Comprehensive skill specification
-├── mcp_tools_schema.json     # MCP tool declarations
-├── vistaprevia/              # 📍 F.572 "Vista Previa" PDFs & extracted JSONs
-├── invoices/                 # 📍 Invoice PDFs & extracted JSONs
-├── config/
-│   └── settings.py           # Configuration loader
-├── src/
-│   ├── models/               # Pydantic data schemas
-│   ├── parser/               # Invoice & F.572 PDF extractors (+ safe .env sync)
-│   ├── validator/            # Legal CUIT, CAE, dates & duplicate checker
-│   ├── engine/               # Tax deduction calculator & annual caps (RG 4003/17)
-│   ├── browser/              # Playwright browser automator for SiRADIG
-│   ├── utils/                # Structured logging, secret masking & safe env manager
-│   └── mcp/                  # FastMCP / JSON-RPC server for LLM tools
-└── tests/                    # Comprehensive unit & integration test suite
+  categories.py      category rules and keyword detection
+  engine/            deduction computation and yearly parameters
+  parser/            invoice and F.572 extraction
+  validator/         invoice checks
+  browser/           SiRADIG login, draft upload and download of sent forms (Playwright)
+  history.py         yearly archive and carry-over plan
+  models/            Pydantic models
+  cli.py             agente-arca
+  mcp_server.py      agente-arca-mcp
+examples/            sample extracted invoices and F.572
+tests/
 ```
 
----
+## Development
 
-## 📄 License
+```bash
+pytest
+ruff check . && ruff format .
+```
 
-This project is licensed under the **[MIT License](LICENSE)** © 2026 Gabriel Benselum.
+CI runs both on every push and pull request.
 
-### Third-Party Licenses & Notices
-- **Playwright**, **pytesseract**: Licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).
-- **pypdf**, **python-dotenv**: Licensed under [BSD-3-Clause](https://opensource.org/licenses/BSD-3-Clause).
-- **Pillow**: Licensed under [HPND / MIT-CMU](https://pillow.readthedocs.io/en/stable/releasenotes/index.html).
-- **Pydantic**: Licensed under [MIT](https://opensource.org/licenses/MIT).
-- **PyMuPDF** (optional OCR rasterizer fallback): Dual-licensed under [GNU AGPLv3](https://www.gnu.org/licenses/agpl-3.0.html) and Commercial terms. Used solely as an optional import.
-- **Argentine Fiscal Norms & Formulas** (RG 4003/17, CUIT Modulo 11): Argentine public legal provisions (*Ley 11.723, Art. 28*).
+Login, navigation to SiRADIG and the download of sent forms were checked against the live site. The
+selectors of the deduction forms in `browser/siradig_automator.py` are only covered by tests with a mocked
+browser: run the upload with a visible window and check the drafts before relying on it.
 
+## License
+
+[MIT](LICENSE) © 2026 Gabriel Benselum. PyMuPDF, an optional OCR dependency, is AGPL-3.0.

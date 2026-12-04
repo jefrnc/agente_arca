@@ -1,12 +1,8 @@
-"""
-Unit tests for the safe .env manager (safe_update_env).
-"""
-
 import os
 import tempfile
 import unittest
 
-from src.utils.env_manager import safe_update_env
+from agente_arca.utils.env_manager import safe_update_env
 
 
 class TestEnvManager(unittest.TestCase):
