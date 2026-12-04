@@ -96,7 +96,7 @@ def add_dependent(
                 )
             siradig.click("#btn_guardar")
             siradig.wait_for_load_state("networkidle")
-            problems = [t.strip() for t in siradig.locator(".formError:visible").all_inner_texts() if t.strip()]
+            problems = [t.strip() for t in siradig.locator(".formErrorContent:visible").all_inner_texts() if t.strip()]
             siradig.screenshot(path=str(shot), full_page=True)
             if problems or "verCargaFamilia" in siradig.url:
                 message = "; ".join(problems) or "SiRADIG did not accept the form; see the screenshot."

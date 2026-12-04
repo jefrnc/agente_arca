@@ -34,7 +34,7 @@ def check_dependent(
         warnings.append("Annual income is within 10% of the limit; confirm the figure before filing.")
 
     if relationship.is_partner and not request.union_date:
-        warnings.append("No marriage or union date given; SiRADIG asks for it.")
+        errors.append("Marriage or union date is required for a spouse or partner.")
     if relationship.is_partner and any(
         "nyuge" in d.relationship or "convivencial" in d.relationship for d in registered or []
     ):

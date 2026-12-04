@@ -47,6 +47,10 @@ class TestCheckDependent(unittest.TestCase):
         errors = check_dependent(spouse(), 2026, [other]).errors
         self.assertEqual(errors, ["A spouse or partner is already registered."])
 
+    def test_partner_needs_union_date(self):
+        check = check_dependent(spouse(union_date=""), 2026)
+        self.assertEqual(check.errors, ["Marriage or union date is required for a spouse or partner."])
+
     def test_non_resident_and_invalid_document(self):
         check = check_dependent(spouse(resident=False, document_number="27042489940"), 2026)
         self.assertEqual(len(check.errors), 2)
