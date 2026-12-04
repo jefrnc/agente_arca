@@ -118,6 +118,21 @@ class TestDependentForm(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             siradig_dependents.fill_dependent_form(page, spouse())
 
+    def test_observation_is_not_confirmed(self):
+        page = mock.MagicMock()
+        page.expect_response.return_value.__enter__.return_value.value.json.return_value = {
+            "estado": "error",
+            "mensajeError": "Se detectaron posibles inconsistencias en los datos enviados",
+            "camposObservaciones": {"numeroDoc": ["La persona se encuentra registrada en el Monotributo"]},
+        }
+        with self.assertRaises(RuntimeError) as raised:
+            siradig_dependents.session.save_form(page)
+        self.assertIn("Monotributo", str(raised.exception))
+        page.click.assert_called_once()
+
+        page.expect_response.return_value.__enter__.return_value.value.json.return_value = {"estado": "ok"}
+        siradig_dependents.session.save_form(page)
+
     @mock.patch.object(siradig_dependents.session, "sync_playwright", mock.MagicMock())
     def test_missing_credentials(self):
         with self.assertRaises(RuntimeError):

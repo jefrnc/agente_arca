@@ -94,14 +94,12 @@ def add_dependent(
                     message="Form filled; nothing was saved.",
                     screenshot_path=str(shot),
                 )
-            siradig.click("#btn_guardar")
-            siradig.wait_for_load_state("networkidle")
-            problems = [t.strip() for t in siradig.locator(".formErrorContent:visible").all_inner_texts() if t.strip()]
-            siradig.screenshot(path=str(shot), full_page=True)
-            if problems or "verCargaFamilia" in siradig.url:
-                message = "; ".join(problems) or "SiRADIG did not accept the form; see the screenshot."
-                logger.warning(f"Dependent not saved: {message}")
-                return DependentUploadResult(saved=False, person=person, message=message, screenshot_path=str(shot))
+            try:
+                session.save_form(siradig)
+            except RuntimeError as e:
+                siradig.screenshot(path=str(shot), full_page=True)
+                logger.warning(f"Dependent not saved: {e}")
+                return DependentUploadResult(saved=False, person=person, message=str(e), screenshot_path=str(shot))
             return DependentUploadResult(
                 saved=True, person=person, message="Dependent saved in the draft F.572.", screenshot_path=str(shot)
             )

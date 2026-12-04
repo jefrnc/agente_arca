@@ -5,10 +5,13 @@ import json
 import os
 import re
 import shutil
+import unicodedata
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from ..categories import detect_category
+from ..models.f572 import DependentModel
 from ..models.invoice import InvoiceData, InvoiceParseResult, ReceiptType, SiRADIGCategory
 from ..utils.logger import logger
 
@@ -148,6 +151,8 @@ RECEIPT_CODES = {
     "11": ReceiptType.FACTURA_C,
     "12": ReceiptType.NOTA_DE_DEBITO_C,
     "13": ReceiptType.NOTA_DE_CREDITO_C,
+    "09": ReceiptType.RECIBO_B,
+    "15": ReceiptType.RECIBO_C,
     "51": ReceiptType.FACTURA_M,
 }
 
@@ -197,10 +202,11 @@ def _detect_receipt_type(text: str, filename: str | None) -> ReceiptType:
         for letter in letters:
             if re.search(rf"\b{pattern.format(letter)}\b", flat, re.IGNORECASE):
                 return ReceiptType(name.format(letter))
-    if filename:
+    match = re.search(r"(?<![A-Za-z])COD\.?\s*(\d{2})\b", flat)
+    if not match and filename:
         match = re.match(r"^fa_\d{11}(\d{2})", filename, re.IGNORECASE)
-        if match and match.group(1) in RECEIPT_CODES:
-            return RECEIPT_CODES[match.group(1)]
+    if match and match.group(1) in RECEIPT_CODES:
+        return RECEIPT_CODES[match.group(1)]
     return ReceiptType.FACTURA_B
 
 
@@ -215,6 +221,9 @@ def parse_invoice_text(raw_text: str, filename: str | None = None) -> InvoiceDat
     if cuits:
         data["vendor_cuit"] = cuits[0]
         data["customer_cuit"] = next((c for c in cuits[1:] if c != cuits[0]), "")
+        if not data["customer_cuit"]:
+            dashed = (m.group(0).replace("-", "") for m in re.finditer(r"\b\d{2}-\d{8}-\d\b", raw_text))
+            data["customer_cuit"] = next((c for c in dashed if c != cuits[0]), "")
     elif filename and (match := re.match(r"^fa_(\d{11})", filename, re.IGNORECASE)):
         data["vendor_cuit"] = match.group(1)
 
@@ -223,23 +232,32 @@ def parse_invoice_text(raw_text: str, filename: str | None = None) -> InvoiceDat
 
     match = re.search(
         r"Punto de Venta\s*:?\s*(\d{1,5})\s+Comp\.?\s*Nro\.?\s*:?\s*(\d{1,8})", raw_text, re.IGNORECASE
-    ) or re.search(r"\b(\d{4,5})\s*-\s*(\d{8})\b", raw_text)
+    ) or re.search(r"(?<!\d)(\d{4,5})\s*-\s*(\d{8})(?!\d)", raw_text)
     if match:
         data["point_of_sale"] = int(match.group(1))
         data["receipt_number"] = int(match.group(2))
 
-    match = re.search(rf"Fecha(?:\s+de\s+Emisi[oó]n)?\s*:?\s*{DATE_PATTERN}", raw_text, re.IGNORECASE) or re.search(
-        DATE_PATTERN, raw_text
+    # Some layouts print the value before its label ("05/02/2026Fecha:", "498.389,00Total:").
+    match = (
+        re.search(rf"Fecha\s+de\s+Emisi[oó]n\s*:?\s*{DATE_PATTERN}", raw_text, re.IGNORECASE)
+        or re.search(rf"{DATE_PATTERN}\s*Fecha\s*:", raw_text, re.IGNORECASE)
+        or re.search(rf"Fecha\s*:?\s*{DATE_PATTERN}", raw_text, re.IGNORECASE)
+        or re.search(DATE_PATTERN, raw_text)
     )
     if match:
         data["issue_date"] = _iso_date(match)
 
     for label in AMOUNT_LABELS:
-        if match := re.search(rf"{label}\s*:?\s*\$?\s*(\d[\d.,]*)", raw_text, re.IGNORECASE):
+        if match := re.search(rf"{label}\s*:?\s*\$?\s*(\d[\d.,]*)(?![\d/])", raw_text, re.IGNORECASE):
             data["total_amount"] = parse_amount(match.group(1))
             break
+    else:
+        if match := re.search(r"(\d[\d.]*,\d{2})\s*Total\s*:", raw_text, re.IGNORECASE):
+            data["total_amount"] = parse_amount(match.group(1))
 
-    if match := re.search(r"C\.?A\.?E\.?A?\.?\s*(?:N[°ºo.]*)?\s*:?\s*(\d{14})\b", raw_text, re.IGNORECASE):
+    if (match := re.search(r"C\.?A\.?E\.?A?\.?\s*(?:N[°ºo.]*)?\s*:?\s*(\d{14})\b", raw_text, re.IGNORECASE)) or (
+        match := re.search(r"(?<!\d)(\d{14})\s*C\.?A\.?E", raw_text, re.IGNORECASE)
+    ):
         data["cae"] = match.group(1)
 
     match = re.search(
@@ -256,7 +274,33 @@ def parse_invoice_text(raw_text: str, filename: str | None = None) -> InvoiceDat
     return InvoiceData(**data)
 
 
-def process_pdf_invoice(file_path: str, write_json: bool = True, overwrite: bool = False) -> InvoiceParseResult:
+def _words(text: str) -> set[str]:
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return set(re.findall(r"[A-Z]+", plain.upper()))
+
+
+def detect_beneficiary(text: str, dependents: Sequence[DependentModel]) -> str:
+    """CUIL of the dependent the invoice names, by CUIL or by last name plus first given name.
+
+    Returns "" when none or more than one matches.
+    """
+    digits = re.sub(r"[-.]", "", text)
+    words = _words(text)
+    matches = []
+    for dependent in dependents:
+        given = _words(dependent.first_name.split()[0]) if dependent.first_name.split() else set()
+        named = bool(given) and given <= words and _words(dependent.last_name) <= words
+        if dependent.cuit in digits or named:
+            matches.append(dependent.cuit)
+    return matches[0] if len(matches) == 1 else ""
+
+
+def process_pdf_invoice(
+    file_path: str,
+    write_json: bool = True,
+    overwrite: bool = False,
+    dependents: Sequence[DependentModel] = (),
+) -> InvoiceParseResult:
     """Extracts an invoice file and, when `write_json` is set, saves it next to the source as .json.
 
     An existing .json is kept (it may hold manual corrections) unless `overwrite` is set.
@@ -282,6 +326,8 @@ def process_pdf_invoice(file_path: str, write_json: bool = True, overwrite: bool
 
     invoice = parse_invoice_text(raw_text, filename=source.name)
     invoice.source_pdf = source.name
+    if not invoice.beneficiary_cuil:
+        invoice.beneficiary_cuil = detect_beneficiary(raw_text, dependents)
     invoice.extraction_method = method
 
     warnings = []

@@ -11,6 +11,8 @@ LOGIN_URL = "https://auth.afip.gob.ar/contribuyente_/login.xhtml"
 PORTAL_SEARCH = "#buscadorInput"
 NEW_DRAFT = "#btn_nuevo_borrador"
 DRAFT_FORM = "#btn_carga"
+SAVE = "#btn_guardar"
+FORM_MENU = "**/verMenuDeducciones.do*"
 PLAYWRIGHT_MISSING = "Playwright is not installed. Run `pip install playwright && playwright install chromium`."
 CREDENTIALS_MISSING = "Missing CUIL or Clave Fiscal credentials in environment (.env)."
 
@@ -51,4 +53,23 @@ def open_draft_form(siradig: Any, fiscal_year: int) -> None:
         siradig.click(NEW_DRAFT)
         siradig.wait_for_selector(DRAFT_FORM, state="visible", timeout=15000)
     siradig.click(DRAFT_FORM)
-    siradig.wait_for_load_state("load")
+    siradig.wait_for_url(FORM_MENU)
+
+
+def save_form(page: Any) -> None:
+    """Saves the open form in the draft and raises with SiRADIG's reasons when it is not accepted.
+
+    Observations (warnings SiRADIG asks to confirm with a second save) are treated as a rejection:
+    confirming them is left to the taxpayer.
+    """
+    try:
+        with page.expect_response(lambda r: "/guardar" in r.url, timeout=30000) as response:
+            page.click(SAVE, timeout=6000)
+        result = response.value.json()
+    except Exception as e:
+        problems = [t.strip() for t in page.locator(".formErrorContent:visible").all_inner_texts() if t.strip()]
+        raise RuntimeError("; ".join(problems) or f"The form was not submitted: {e}") from e
+    if result.get("estado") != "ok":
+        fields = {**(result.get("camposErrores") or {}), **(result.get("camposObservaciones") or {})}
+        reasons = [reason for messages in fields.values() for reason in messages]
+        raise RuntimeError("; ".join(reasons) or result.get("mensajeError") or "SiRADIG did not accept the form.")

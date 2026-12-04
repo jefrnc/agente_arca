@@ -121,7 +121,9 @@ def cmd_parse_invoices(args) -> int:
         print(f"No invoice files found in {folder}/.")
         return 1
     for file in files:
-        res = process_pdf_invoice(str(file), overwrite=getattr(args, "force", False))
+        res = process_pdf_invoice(
+            str(file), overwrite=getattr(args, "force", False), dependents=get_settings().dependents
+        )
         inv = res.invoice
         if res.success and inv:
             print(
@@ -135,9 +137,9 @@ def cmd_parse_invoices(args) -> int:
     return 0
 
 
-def _load_f572(vistaprevia_dir: str) -> F572Data | None:
-    """Merges every F.572 extraction found, so duplicates are checked against all of them."""
-    merged = None
+def _load_f572(vistaprevia_dir: str, fiscal_year: int) -> F572Data | None:
+    """Merges the archived form of the year with every F.572 export found, to check duplicates."""
+    merged = history.load_year(fiscal_year) if fiscal_year in history.list_years() else None
     for path in sorted(Path(vistaprevia_dir).glob("*.json")):
         with open(path, encoding="utf-8") as f:
             data = F572Data(**json.load(f))
@@ -152,7 +154,7 @@ def collect_validated_invoices(args, verbose: bool = True) -> list[dict]:
     """Returns the extracted invoices that are not already in the F.572 and pass validation."""
     settings = get_settings()
     fiscal_year = args.fiscal_year or settings.fiscal_year
-    f572 = _load_f572(args.vistaprevia_dir)
+    f572 = _load_f572(args.vistaprevia_dir, fiscal_year)
     say = print if verbose else (lambda *_: None)
 
     valid = []
@@ -210,9 +212,13 @@ def cmd_upload_draft(args) -> int:
         clave_fiscal=settings.arca_clave_fiscal,
         headless=getattr(args, "headless", False),
         slow_mo=settings.browser_slowmo_ms,
+        dry_run=getattr(args, "dry_run", False),
     )
     result = automator.run_draft_upload(fiscal_year=_fiscal_year(args), deductions=invoices)
-    print(f"[UPLOAD] saved {result.saved_count}/{result.processed_count} as draft")
+    for item in result.items:
+        print(f"[{item.status}] {item.invoice_id} ${item.amount:,.2f} {item.error or ''}".rstrip())
+    outcome = "filled (dry run)" if automator.dry_run else "saved as draft"
+    print(f"[UPLOAD] {result.saved_count}/{result.processed_count} {outcome}")
     if result.error:
         print(f"[ERROR] {result.error}")
     return 0 if result.success else 1
@@ -312,7 +318,8 @@ def build_parser() -> argparse.ArgumentParser:
     dependent.add_argument("--percentage", type=int, choices=[50, 100], default=100)
     dependent.add_argument("--other-parent-cuit", help="Required when the percentage is 50")
     dependent.add_argument("--this-year-only", action="store_true", help="Do not carry it to following years")
-    dependent.add_argument("--dry-run", action="store_true", help="Fill the form and stop before saving")
+    for p in (dependent, upload):
+        p.add_argument("--dry-run", action="store_true", help="Fill the form and stop before saving")
     pipeline = sub.add_parser("pipeline", help="Run sync, extraction, validation and optionally the upload")
     pipeline.add_argument("--upload-draft", action="store_true", help="Also load the drafts into SiRADIG")
 

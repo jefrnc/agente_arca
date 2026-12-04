@@ -54,6 +54,11 @@ missing.
 4. `agente-arca validate` skips duplicates, rejects invalid invoices and prints the computation.
 5. `agente-arca upload-draft` loads the valid ones into SiRADIG and saves them as draft.
 
+The upload skips what the form already has: invoices in the archived presentation of the year and entries
+already present in the draft (same vendor, month and amount). `--dry-run` fills each form and takes a
+screenshot without saving. An entry counts as saved only when SiRADIG answers that it accepted it; its
+rejection reasons and observations are reported as they come, and observations are never confirmed.
+
 `agente-arca pipeline [--upload-draft]` runs the steps in order. Use `--fiscal-year` to override
 `FISCAL_YEAR`.
 
@@ -168,10 +173,10 @@ ruff check . && ruff format .
 
 CI runs both on every push and pull request.
 
-Login, navigation to SiRADIG, the download of sent forms and the family dependent form were checked
-against the live site. The
-selectors of the deduction forms in `browser/siradig_automator.py` are only covered by tests with a mocked
-browser: run the upload with a visible window and check the drafts before relying on it.
+Checked against the live site: login, navigation to SiRADIG, the download of sent forms, the family
+dependent form and the education expenses form. The forms of the other categories (medical, rent, domestic
+service) in `browser/siradig_automator.py` are only covered by tests with a mocked browser: run them with
+`--dry-run` and a visible window before relying on them.
 
 ## License
 

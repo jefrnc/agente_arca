@@ -68,7 +68,7 @@ def parse_and_extract_invoice(raw_text: str | None = None, file_path: str | None
     Extraction is heuristic: check the result, in particular total_amount and suggested_category.
     """
     if file_path:
-        return process_pdf_invoice(file_path, write_json=False)
+        return process_pdf_invoice(file_path, write_json=False, dependents=get_settings().dependents)
     if raw_text:
         return InvoiceParseResult(success=True, invoice=parse_invoice_text(raw_text), raw_text=raw_text)
     raise ValueError("Provide raw_text or file_path.")

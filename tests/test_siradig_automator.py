@@ -15,8 +15,12 @@ def _valid_invoice_dict(category: str = "GASTOS_EDUCACION") -> dict:
         "total_amount": 145250.50,
         "receipt_type": "FACTURA_B",
         "suggested_category": category,
-        "beneficiary_cuil": "",
+        "beneficiary_cuil": "20517462706",
     }
+
+
+def _save_answers(page, answer: dict) -> None:
+    page.expect_response.return_value.__enter__.return_value.value.json.return_value = answer
 
 
 class TestSiRADIGAutomator(unittest.TestCase):
@@ -40,7 +44,9 @@ class TestSiRADIGAutomator(unittest.TestCase):
     def test_unknown_category_rejected(self, mock_pw):
         """UNKNOWN categories must fail the item, never be filed as education."""
         page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuEmpleado.do"
         page.inner_text.return_value = "Período 2026"
+        _save_answers(page, {"estado": "ok"})
         new_page_info = SimpleNamespace(value=page)
         context = mock.MagicMock()
         context.new_page.return_value = page
@@ -67,7 +73,9 @@ class TestSiRADIGAutomator(unittest.TestCase):
     @mock.patch("agente_arca.browser.siradig_automator.sync_playwright")
     def test_valid_education_item_saves_draft(self, mock_pw):
         page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuEmpleado.do"
         page.inner_text.return_value = "Período 2026"
+        _save_answers(page, {"estado": "ok"})
         new_page_info = SimpleNamespace(value=page)
         context = mock.MagicMock()
         context.new_page.return_value = page
@@ -85,13 +93,62 @@ class TestSiRADIGAutomator(unittest.TestCase):
         self.assertEqual(res.saved_count, 1)
         self.assertEqual(res.failed_count, 0)
         self.assertEqual(res.items[0].status, "DRAFT_SAVED")
-        # Guardrail: only "Guardar" is ever clicked, never a "Finalizar/Confirmar" submit.
-        page.click.assert_any_call("input[value='Guardar']", timeout=6000)
+        page.click.assert_any_call("#btn_guardar", timeout=6000)
+        page.goto.assert_any_call("https://siradig.example/radig/jsp/verGastosEducacion.do")
+        page.fill.assert_any_call("#cmpFechaEmision", "15/03/2026")
+        page.fill.assert_any_call("#cmpMontoFacturado", "145250,50")
+        selected = dict(call.args for call in page.select_option.call_args_list)
+        self.assertEqual((selected["#idTipoGasto"], selected["#mesDesde"], selected["#cmpTipo"]), ("1", "3", "6"))
+
+    @mock.patch("agente_arca.browser.siradig_automator.sync_playwright")
+    def test_dry_run_fills_without_saving(self, mock_pw):
+        page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuEmpleado.do"
+        page.inner_text.return_value = "Período 2026"
+        page.expect_popup.return_value.__enter__.return_value = SimpleNamespace(value=page)
+        browser = mock.MagicMock()
+        browser.new_context.return_value.new_page.return_value = page
+        mock_pw.return_value.__enter__.return_value.chromium.launch.return_value = browser
+
+        automator = SiRADIGAutomator(cuil="20780009188", clave_fiscal="secret123", slow_mo=0, dry_run=True)
+        res = automator.run_draft_upload(fiscal_year=2026, deductions=[_valid_invoice_dict()])
+
+        self.assertEqual(res.items[0].status, "DRY_RUN")
+        self.assertNotIn(("#btn_guardar",), [c.args for c in page.click.call_args_list])
+
+    @mock.patch("agente_arca.browser.siradig_automator.sync_playwright")
+    def test_rejected_save_and_entries_already_in_draft(self, mock_pw):
+        page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuEmpleado.do"
+        page.inner_text.return_value = "Período 2026"
+        page.expect_popup.return_value.__enter__.return_value = SimpleNamespace(value=page)
+        page.eval_on_selector_all.return_value = [
+            ["30117368544", "COLEGIO EJEMPLO", "Servicios", "PEREZ, MATEO", "Marzo", "145250.50", "", ""]
+        ]
+        _save_answers(page, {"estado": "error", "camposErrores": {"mesDesde": ["Período inconsistente"]}})
+        browser = mock.MagicMock()
+        browser.new_context.return_value.new_page.return_value = page
+        mock_pw.return_value.__enter__.return_value.chromium.launch.return_value = browser
+
+        other = {**_valid_invoice_dict(), "receipt_number": 12999, "issue_date": "2026-04-10"}
+        res = self._make_automator().run_draft_upload(2026, [_valid_invoice_dict(), other])
+
+        self.assertEqual([i.status for i in res.items], ["ALREADY_IN_DRAFT", "FAILED"])
+        self.assertIn("Período inconsistente", res.items[1].error)
+        self.assertFalse(res.success)
+
+    def test_education_needs_the_family_member(self):
+        from agente_arca.browser.siradig_automator import _fill_education
+
+        with self.assertRaises(ValueError):
+            _fill_education(mock.MagicMock(), {**_valid_invoice_dict(), "beneficiary_cuil": ""})
 
     @mock.patch("agente_arca.browser.siradig_automator.sync_playwright")
     def test_accepts_invoice_data_models_and_dicts(self, mock_pw):
         page = mock.MagicMock()
+        page.url = "https://siradig.example/radig/jsp/verMenuEmpleado.do"
         page.inner_text.return_value = "Período 2026"
+        _save_answers(page, {"estado": "ok"})
         new_page_info = SimpleNamespace(value=page)
         context = mock.MagicMock()
         context.new_page.return_value = page
@@ -106,6 +163,7 @@ class TestSiRADIGAutomator(unittest.TestCase):
             vendor_cuit="30117368544",
             point_of_sale=4,
             receipt_number=12891,
+            beneficiary_cuil="20517462706",
             issue_date="2026-03-15",
             total_amount=20000.00,
             receipt_type="FACTURA_B",

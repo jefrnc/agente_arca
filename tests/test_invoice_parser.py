@@ -226,5 +226,54 @@ class TestRealInvoiceFiles(unittest.TestCase):
             self._assert_invoice(res.invoice)
 
 
+SCHOOL_RECEIPT = """86062672338499C.A.E. N° 15/02/2026Fecha Vto. CAE:
+Sr.(s):
+20-78000918-8
+Juan Perez
+05/02/2026Fecha:
+12:10Hora:
+Se imputó el pago con fecha: 26/01/2026 A cuenta $100,00
+Descripción
+PEREZ, MATEO JOSÉ - Cuota EP 1 - febrero/2026
+Importe
+498.389,00
+01/02/2026 28/02/2026Período Facturado
+498.389,00Total:
+28/02/2026Fecha de Vencimiento de Pago:
+Original
+CUIT/CUIL:
+Comprobante Autorizado
+CUIT 30-11736854-4
+Recibo
+Colegio Ejemplo
+C
+0006-00054995COD.15
+"""
+
+
+class TestValueBeforeLabelLayout(unittest.TestCase):
+    def test_fields(self):
+        invoice = parse_invoice_text(SCHOOL_RECEIPT)
+        self.assertEqual(invoice.vendor_cuit, "30117368544")
+        self.assertEqual(invoice.customer_cuit, "20780009188")
+        self.assertEqual((invoice.point_of_sale, invoice.receipt_number), (6, 54995))
+        self.assertEqual(invoice.issue_date, "2026-02-05")
+        self.assertEqual(invoice.total_amount, 498389.0)
+        self.assertEqual(invoice.receipt_type.value, "RECIBO_C")
+        self.assertEqual(invoice.cae, "86062672338499")
+        self.assertEqual(invoice.suggested_category.value, "GASTOS_EDUCACION")
+
+    def test_beneficiary_is_found_by_name(self):
+        from agente_arca.models.f572 import DependentModel
+        from agente_arca.parser.invoice_parser import detect_beneficiary
+
+        mateo = DependentModel(cuit="20517462706", first_name="MATEO JOSE", last_name="PEREZ", relationship="Hijo/a")
+        lucia = DependentModel(cuit="27042489943", first_name="LUCIA", last_name="PEREZ", relationship="Hijo/a")
+        self.assertEqual(detect_beneficiary(SCHOOL_RECEIPT, [mateo, lucia]), "20517462706")
+        self.assertEqual(detect_beneficiary(SCHOOL_RECEIPT, [lucia]), "")
+        both = SCHOOL_RECEIPT + "PEREZ, LUCIA - Cuota"
+        self.assertEqual(detect_beneficiary(both, [mateo, lucia]), "")
+
+
 if __name__ == "__main__":
     unittest.main()

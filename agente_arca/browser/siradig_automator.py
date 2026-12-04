@@ -16,10 +16,24 @@ from .siradig_session import (
     PLAYWRIGHT_MISSING,
     open_draft_form,
     open_siradig,
+    save_form,
     sync_playwright,
 )
 
-DEDUCTIONS_MENU = "text=Deducciones y desgravaciones"
+MONTHS = (
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+)
 NEW_RECEIPT = "input[value='Alta de Comprobante']"
 
 
@@ -51,17 +65,53 @@ def _fill_medical(page: Any, item: dict[str, Any]) -> None:
         page.select_option("select#cuitBeneficiario", item["beneficiary_cuil"])
 
 
+RECEIPT_TYPE_CODES = {
+    "FACTURA_B": "6",
+    "NOTA_DE_DEBITO_B": "7",
+    "NOTA_DE_CREDITO_B": "8",
+    "RECIBO_B": "9",
+    "FACTURA_C": "11",
+    "NOTA_DE_DEBITO_C": "12",
+    "NOTA_DE_CREDITO_C": "13",
+    "RECIBO_C": "15",
+    "TICKET_FACTURA": "82",
+}
+
+
+def _form_date(iso: str) -> str:
+    year, month, day = iso.split("-")
+    return f"{day}/{month}/{year}"
+
+
 def _fill_education(page: Any, item: dict[str, Any]) -> None:
-    page.click("text=Gastos de Educación", timeout=5000)
-    page.click(NEW_RECEIPT, timeout=5000)
-    page.fill("input#cuitInstitucion", item["vendor_cuit"])
-    page.click("input#btnBuscarInstitucion")
-    page.wait_for_load_state("networkidle")
-    page.select_option("select#tipoGastoEducacion", "1")
-    page.select_option("select#tipoComprobante", item["receipt_type"])
-    _fill_receipt(page, item)
-    if item.get("beneficiary_cuil"):
-        page.select_option("select#cuitFamiliar", item["beneficiary_cuil"])
+    """Gastos de Educación: one entry per institution, month and family member, with its receipt."""
+    if item["receipt_type"] not in RECEIPT_TYPE_CODES:
+        raise ValueError(f"SiRADIG does not accept receipt type {item['receipt_type']} here.")
+    if not item.get("beneficiary_cuil"):
+        raise ValueError("Education expenses need the family member (beneficiary_cuil).")
+
+    page.goto(f"{page.url.rsplit('/', 1)[0]}/verGastosEducacion.do")
+    page.wait_for_selector("#numeroDoc")
+    page.fill("#numeroDoc", item["vendor_cuit"])
+    page.dispatch_event("#numeroDoc", "change")
+    page.wait_for_function("document.getElementById('razonSocial').value !== ''", timeout=15000)
+    page.select_option("#idTipoGasto", "1")
+    page.select_option("#mesDesde", str(int(item["issue_date"][5:7])))
+
+    page.click("#btn_seleccion_familiar")
+    page.locator("#tabla_cargas_familia tr", has_text=item["beneficiary_cuil"]).locator("input[type=radio]").check()
+    page.locator(".ui-dialog:visible button", has_text="Aceptar").click()
+
+    page.click("#btn_alta_comprobante")
+    page.fill("#cmpFechaEmision", _form_date(item["issue_date"]))
+    # Clicking the title closes the date picker; Escape would close the whole dialog.
+    page.locator(".ui-dialog:visible .ui-dialog-title").click()
+    page.select_option("#cmpTipo", RECEIPT_TYPE_CODES[item["receipt_type"]])
+    page.fill("#cmpPuntoVenta", str(item["point_of_sale"]))
+    page.fill("#cmpNumero", str(item["receipt_number"]))
+    page.fill("#cmpMontoFacturado", _amount(item.get("total_amount")).replace(".", ","))
+    page.locator(".ui-dialog:visible button", has_text="Agregar").click()
+    page.wait_for_function("document.getElementById('montoTotal').value !== ''", timeout=10000)
 
 
 def _fill_rental(page: Any, item: dict[str, Any]) -> None:
@@ -96,12 +146,14 @@ class SiRADIGAutomator:
         headless: bool = False,
         slow_mo: int = 500,
         screenshots_dir: str = "screenshots",
+        dry_run: bool = False,
     ):
         self.cuil = cuil.replace("-", "")
         self.clave_fiscal = clave_fiscal
         self.headless = headless
         self.slow_mo = slow_mo
         self.screenshots_dir = Path(screenshots_dir)
+        self.dry_run = dry_run
 
     def _screenshot(self, page: Any, name: str) -> str:
         try:
@@ -119,7 +171,21 @@ class SiRADIGAutomator:
         open_draft_form(siradig, fiscal_year)
         return siradig
 
-    def _load_item(self, page: Any, invoice: InvoiceData) -> AutomatorItemResult:
+    @staticmethod
+    def _draft_entries(page: Any) -> set[tuple[str, int, float]]:
+        """(vendor CUIT, month, amount) of every entry already in the draft."""
+        rows = page.eval_on_selector_all(
+            "tr[data-id-reg]", "rows => rows.map(r => Array.from(r.cells).map(c => c.innerText.trim()))"
+        )
+        entries = set()
+        for cells in rows:
+            month = next((MONTHS.index(c) + 1 for c in cells if c in MONTHS), None)
+            amounts = [c for c in cells if c.replace(".", "", 1).isdigit() and "." in c]
+            if month and amounts:
+                entries.add((cells[0], month, round(float(amounts[-1]), 2)))
+        return entries
+
+    def _load_item(self, page: Any, invoice: InvoiceData, existing: set[tuple[str, int, float]]) -> AutomatorItemResult:
         item = invoice.model_dump(mode="json")
         category = item["suggested_category"]
         result = AutomatorItemResult(
@@ -131,6 +197,10 @@ class SiRADIGAutomator:
             amount=invoice.total_amount,
             status="FAILED",
         )
+        month = int(invoice.issue_date[5:7]) if invoice.issue_date else 0
+        if (invoice.vendor_cuit, month, round(invoice.total_amount, 2)) in existing:
+            result.status = "ALREADY_IN_DRAFT"
+            return result
         filler = FORM_FILLERS.get(category)
         if filler is None:
             reason = "set suggested_category manually" if category == "UNKNOWN" else "load it manually"
@@ -139,19 +209,20 @@ class SiRADIGAutomator:
             return result
         try:
             filler(page, item)
-            page.click("input[value='Guardar']", timeout=6000)
-            page.wait_for_load_state("networkidle")
-            result.status = "DRAFT_SAVED"
-            result.screenshot_path = self._screenshot(page, f"saved_{result.invoice_id}")
+            if self.dry_run:
+                result.status = "DRY_RUN"
+            else:
+                save_form(page)
+                result.status = "DRAFT_SAVED"
+            result.screenshot_path = self._screenshot(page, f"{result.status.lower()}_{result.invoice_id}")
         except Exception as e:
             logger.error(f"Could not load {result.invoice_id}: {e}")
             result.error = str(e)
             result.screenshot_path = self._screenshot(page, f"error_{result.invoice_id}")
         try:
-            page.click(DEDUCTIONS_MENU, timeout=5000)
-            page.wait_for_load_state("networkidle")
+            page.goto(f"{page.url.rsplit('/', 1)[0]}/verMenuDeducciones.do")
         except Exception as e:
-            logger.warning(f"Could not return to the deductions menu: {e}")
+            logger.warning(f"Could not return to the form menu: {e}")
         return result
 
     def run_draft_upload(
@@ -180,7 +251,8 @@ class SiRADIGAutomator:
             try:
                 logger.info(f"Logging in to ARCA as {self.cuil}, fiscal year {fiscal_year}")
                 siradig = self._open_deductions(page, fiscal_year, screenshots)
-                results = [self._load_item(siradig, item) for item in items]
+                existing = self._draft_entries(siradig)
+                results = [self._load_item(siradig, item, existing) for item in items]
             except Exception as e:
                 logger.error(f"Automation aborted: {e}")
                 shot = self._screenshot(page, "fatal_error")
@@ -194,7 +266,7 @@ class SiRADIGAutomator:
             finally:
                 browser.close()
 
-        saved = sum(1 for r in results if r.status == "DRAFT_SAVED")
+        saved = sum(1 for r in results if r.status != "FAILED")
         screenshots += [r.screenshot_path for r in results if r.screenshot_path]
         return AutomatorBatchResult(
             success=bool(results) and saved == len(results),

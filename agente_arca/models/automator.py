@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 class AutomatorItemResult(BaseModel):
     siradig_code: str
     invoice_id: str
-    status: str = "DRAFT_SAVED"  # DRAFT_SAVED, FAILED
+    status: str = "DRAFT_SAVED"  # DRAFT_SAVED, ALREADY_IN_DRAFT, DRY_RUN, FAILED
     category_name: str = ""
     point_of_sale: int | None = None
     receipt_number: int | None = None
