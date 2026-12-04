@@ -5,6 +5,9 @@ class FiscalYearCaps(BaseModel):
     fiscal_year: int
     mni_anual: float = Field(description="Ganancia no imponible anual (art. 30 inc. a)")
     seguros_anual: float | None = Field(default=None, description="Tope anual de primas de seguro de vida y retiro")
+    conyuge_anual: float | None = Field(default=None, description="Deducción anual por cónyuge o conviviente")
+    hijo_anual: float | None = Field(default=None, description="Deducción anual por hijo menor de 18")
+    hijo_incapacitado_anual: float | None = Field(default=None, description="Deducción anual por hijo incapacitado")
 
 
 class DeductionResult(BaseModel):

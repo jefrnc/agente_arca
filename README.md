@@ -73,6 +73,22 @@ Each concept is checked against the total printed in the form, and a difference 
 Forms from 2022 and earlier use a layout where some amounts are attributed to the wrong concept; the
 warning tells which totals to distrust.
 
+## Family dependents
+
+`agente-arca add-dependent` registers a relative in section 1 of the draft F.572 ("Detalles de las cargas
+de familia"). It first checks the conditions of the form: resident, annual income up to the ganancia no
+imponible, children under 18, a single spouse or partner. Then it prints the deduction for the months
+declared and fills the form. SiRADIG resolves the name and birth date from the document number.
+
+```bash
+# spouse without income since April, reviewed before saving
+agente-arca add-dependent 27042489943 --relationship CONYUGE --month-from 4     --union-date 2015-03-14 --income 1500000 --dry-run
+```
+
+With `--dry-run` the form is filled and captured in `screenshots/` without saving. Without it the
+dependent is saved in the draft; sending the form to the employer is always done by hand in SiRADIG. If
+there is no open draft, SiRADIG's "Crear Nuevo Borrador" is used, which copies the last presentation.
+
 ## Deduction rules
 
 | Category | Deductible | Annual cap |
@@ -118,10 +134,13 @@ The 5% caps depend on the taxpayer's annual net income, which the employer knows
 | `get_fiscal_year_form` | Full archived F.572 of a year |
 | `plan_next_fiscal_year` | Carry-over plan for the following year |
 | `compare_fiscal_years` | Differences between two archived years |
+| `check_dependent_eligibility` | Conditions and estimated deduction for a family dependent |
+| `add_dependent_to_draft` | Fill the dependent form in SiRADIG; saves in the draft only with `save=true` |
 
 The server reads defaults (fiscal year, dependents, taxpayer) from the `.env` in its working directory. It
-does not log in to ARCA: the upload and the download of sent forms are only available from the CLI, and the
-history tools read what the CLI archived.
+does not log in to ARCA, with one exception: `add_dependent_to_draft` opens SiRADIG with the credentials in
+`.env`. The invoice upload and the download of sent forms are only available from the CLI, and the history
+tools read what the CLI archived.
 
 ## Layout
 
@@ -149,7 +168,8 @@ ruff check . && ruff format .
 
 CI runs both on every push and pull request.
 
-Login, navigation to SiRADIG and the download of sent forms were checked against the live site. The
+Login, navigation to SiRADIG, the download of sent forms and the family dependent form were checked
+against the live site. The
 selectors of the deduction forms in `browser/siradig_automator.py` are only covered by tests with a mocked
 browser: run the upload with a visible window and check the drafts before relying on it.
 

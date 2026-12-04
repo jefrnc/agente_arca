@@ -11,9 +11,14 @@ from typing import Any
 from ..models.automator import AutomatorBatchResult, AutomatorItemResult
 from ..models.invoice import InvoiceData, SiRADIGCategory
 from ..utils.logger import logger
-from .siradig_session import CREDENTIALS_MISSING, PLAYWRIGHT_MISSING, open_siradig, sync_playwright
+from .siradig_session import (
+    CREDENTIALS_MISSING,
+    PLAYWRIGHT_MISSING,
+    open_draft_form,
+    open_siradig,
+    sync_playwright,
+)
 
-DRAFT_FORM = "#btn_carga"
 DEDUCTIONS_MENU = "text=Deducciones y desgravaciones"
 NEW_RECEIPT = "input[value='Alta de Comprobante']"
 
@@ -111,14 +116,7 @@ class SiRADIGAutomator:
     def _open_deductions(self, page: Any, fiscal_year: int, screenshots: list[str]) -> Any:
         siradig = open_siradig(page, self.cuil, self.clave_fiscal)
         screenshots.append(self._screenshot(siradig, "home"))
-        if f"Período {fiscal_year}" not in siradig.inner_text("#contenido"):
-            raise RuntimeError(f"SiRADIG is not showing fiscal period {fiscal_year}.")
-        if not siradig.locator(DRAFT_FORM).is_visible():
-            raise RuntimeError(
-                f"There is no draft F.572 for {fiscal_year}. Create it in SiRADIG (Crear Nuevo Borrador) and retry."
-            )
-        siradig.click(DRAFT_FORM)
-        siradig.wait_for_load_state("load")
+        open_draft_form(siradig, fiscal_year)
         return siradig
 
     def _load_item(self, page: Any, invoice: InvoiceData) -> AutomatorItemResult:

@@ -134,10 +134,9 @@ class TestSiRADIGAutomator(unittest.TestCase):
         self.assertNotIn(("text=Gastos de Educación",), [c.args for c in page.click.call_args_list])
 
     @mock.patch("agente_arca.browser.siradig_automator.sync_playwright")
-    def test_missing_draft_stops_before_loading(self, mock_pw):
+    def test_wrong_period_stops_before_loading(self, mock_pw):
         page = mock.MagicMock()
-        page.inner_text.return_value = "Período 2026"
-        page.locator.return_value.is_visible.return_value = False
+        page.inner_text.return_value = "Período 2025"
         page.expect_popup.return_value.__enter__.return_value = SimpleNamespace(value=page)
         context = mock.MagicMock()
         context.new_page.return_value = page
@@ -148,8 +147,24 @@ class TestSiRADIGAutomator(unittest.TestCase):
         res = self._make_automator().run_draft_upload(2026, [_valid_invoice_dict()])
 
         self.assertFalse(res.success)
-        self.assertIn("no draft", res.error)
-        self.assertNotIn(("input[value='Guardar']",), [c.args for c in page.click.call_args_list])
+        self.assertIn("fiscal period 2026", res.error)
+        self.assertNotIn(("#btn_carga",), [c.args for c in page.click.call_args_list])
+
+
+class TestOpenDraftForm(unittest.TestCase):
+    def test_draft_is_created_when_missing(self):
+        from agente_arca.browser.siradig_session import open_draft_form
+
+        page = mock.MagicMock()
+        page.inner_text.return_value = "Período 2026"
+        page.locator.return_value.is_visible.return_value = False
+        open_draft_form(page, 2026)
+        self.assertEqual([c.args[0] for c in page.click.call_args_list], ["#btn_nuevo_borrador", "#btn_carga"])
+
+        page = mock.MagicMock()
+        page.inner_text.return_value = "Período 2026"
+        open_draft_form(page, 2026)
+        self.assertEqual([c.args[0] for c in page.click.call_args_list], ["#btn_carga"])
 
 
 if __name__ == "__main__":

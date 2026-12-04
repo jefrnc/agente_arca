@@ -10,7 +10,10 @@ from dotenv import load_dotenv
 from . import history
 from .browser.f572_downloader import download_sent_forms
 from .browser.siradig_automator import SiRADIGAutomator
+from .browser.siradig_dependents import add_dependent
 from .engine.deduction_calculator import compute_batch_deductions
+from .engine.dependents import check_dependent
+from .models.dependent import DependentRequest, DocumentType, Relationship
 from .models.f572 import F572Data
 from .parser.f572_parser import is_invoice_already_in_f572, process_vistaprevia_f572, sync_f572_to_env
 from .parser.invoice_parser import IMAGE_EXTENSIONS, process_pdf_invoice
@@ -215,6 +218,47 @@ def cmd_upload_draft(args) -> int:
     return 0 if result.success else 1
 
 
+def cmd_add_dependent(args) -> int:
+    settings = get_settings()
+    fiscal_year = _fiscal_year(args)
+    request = DependentRequest(
+        document_type=DocumentType(args.document_type),
+        document_number=args.document,
+        relationship=Relationship(args.relationship),
+        birth_date=args.birth_date or "",
+        union_date=args.union_date or "",
+        annual_income=args.income,
+        month_from=args.month_from,
+        month_to=args.month_to,
+        next_periods=not args.this_year_only,
+        percentage=args.percentage,
+        other_parent_cuit=args.other_parent_cuit or "",
+    )
+    check = check_dependent(request, fiscal_year, settings.dependents)
+    for warning in check.warnings:
+        print(f"[WARN] {warning}")
+    if not check.eligible:
+        for error in check.errors:
+            print(f"[REJECTED] {error}")
+        return 1
+    if check.estimated_deduction:
+        print(f"Deduction for {check.months} months of {fiscal_year}: ${check.estimated_deduction:,.2f}")
+
+    result = add_dependent(
+        settings.arca_cuil,
+        settings.arca_clave_fiscal,
+        request,
+        fiscal_year,
+        dry_run=args.dry_run,
+        headless=args.headless,
+        slow_mo=settings.browser_slowmo_ms,
+    )
+    status = "DRY RUN" if result.dry_run else "SAVED" if result.saved else "NOT SAVED"
+    print(f"[{status}] {result.person}: {result.message}")
+    print(f"Screenshot: {result.screenshot_path}")
+    return 0 if result.saved or result.dry_run else 1
+
+
 def cmd_pipeline(args) -> int:
     cmd_sync_f572(args)
     cmd_parse_invoices(args)
@@ -232,6 +276,7 @@ COMMANDS = {
     "parse-invoices": cmd_parse_invoices,
     "validate": cmd_validate_and_compute,
     "upload-draft": cmd_upload_draft,
+    "add-dependent": cmd_add_dependent,
     "pipeline": cmd_pipeline,
 }
 
@@ -255,6 +300,19 @@ def build_parser() -> argparse.ArgumentParser:
     parse = sub.add_parser("parse-invoices", help="Extract invoice files to JSON")
     validate = sub.add_parser("validate", help="Validate invoices and compute deductions")
     upload = sub.add_parser("upload-draft", help="Load validated invoices into SiRADIG as draft")
+    dependent = sub.add_parser("add-dependent", help="Register a family dependent in the draft F.572")
+    dependent.add_argument("document", help="CUIL, CUIT or DNI of the dependent")
+    dependent.add_argument("--document-type", choices=[d.value for d in DocumentType], default="CUIL")
+    dependent.add_argument("--relationship", choices=[r.value for r in Relationship], required=True)
+    dependent.add_argument("--month-from", type=int, default=1)
+    dependent.add_argument("--month-to", type=int, default=12)
+    dependent.add_argument("--income", type=float, default=0.0, help="Net income of the dependent in the year")
+    dependent.add_argument("--union-date", help="Marriage or union date, YYYY-MM-DD")
+    dependent.add_argument("--birth-date", help="YYYY-MM-DD, to check the age limit of a child")
+    dependent.add_argument("--percentage", type=int, choices=[50, 100], default=100)
+    dependent.add_argument("--other-parent-cuit", help="Required when the percentage is 50")
+    dependent.add_argument("--this-year-only", action="store_true", help="Do not carry it to following years")
+    dependent.add_argument("--dry-run", action="store_true", help="Fill the form and stop before saving")
     pipeline = sub.add_parser("pipeline", help="Run sync, extraction, validation and optionally the upload")
     pipeline.add_argument("--upload-draft", action="store_true", help="Also load the drafts into SiRADIG")
 
@@ -262,7 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--force", action="store_true", help="Re-extract invoices that already have a JSON")
     for p in (validate, pipeline):
         p.add_argument("--output-json", help="Write the computation summary to this file")
-    for p in (upload, pipeline, download):
+    for p in (upload, pipeline, download, dependent):
         p.add_argument("--headless", action="store_true", help="Run the browser without a window")
     return parser
 

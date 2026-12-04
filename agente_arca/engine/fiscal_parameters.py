@@ -8,8 +8,22 @@ from ..models.deduction import FiscalYearCaps
 
 FISCAL_YEAR_CAPS: dict[int, FiscalYearCaps] = {
     2024: FiscalYearCaps(fiscal_year=2024, mni_anual=3503688.17, seguros_anual=195845.39),
-    2025: FiscalYearCaps(fiscal_year=2025, mni_anual=4507505.52, seguros_anual=573817.13),
-    2026: FiscalYearCaps(fiscal_year=2026, mni_anual=6019671.36, seguros_anual=753472.14),
+    2025: FiscalYearCaps(
+        fiscal_year=2025,
+        mni_anual=4507505.52,
+        seguros_anual=573817.13,
+        conyuge_anual=4245166.13,
+        hijo_anual=2140852.77,
+        hijo_incapacitado_anual=4281705.53,
+    ),
+    2026: FiscalYearCaps(
+        fiscal_year=2026,
+        mni_anual=6019671.36,
+        seguros_anual=753472.14,
+        conyuge_anual=5669323.06,
+        hijo_anual=2859060.31,
+        hijo_incapacitado_anual=5718120.60,
+    ),
 }
 
 

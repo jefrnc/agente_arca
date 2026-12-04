@@ -26,6 +26,9 @@ validate them, compute what is deductible and leave them loaded in SiRADIG as dr
 At the start of a fiscal year, or when closing one, run `agente-arca download-f572` and `agente-arca
 plan-year` to recover dependents and recurring deductions from the forms already sent.
 
+A relative who became a dependent during the year (for example a spouse who stopped working) is declared
+with `agente-arca add-dependent`, from the month the situation started. Run it with `--dry-run` first.
+
 Through MCP the equivalent tools are `parse_and_extract_invoice`, `validate_deduction_eligibility`,
 `compute_annual_summary` and `generate_siradig_payload`; `list_deduction_categories` returns the rates and
 caps in force. See `README.md` for the rule table.

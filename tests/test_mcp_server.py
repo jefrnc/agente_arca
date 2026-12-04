@@ -35,6 +35,8 @@ class TestMCPServer(unittest.TestCase):
                 "get_fiscal_year_form",
                 "plan_next_fiscal_year",
                 "compare_fiscal_years",
+                "check_dependent_eligibility",
+                "add_dependent_to_draft",
             },
         )
         schema = tools["compute_deductions_engine"].input_schema

@@ -9,6 +9,8 @@ except ImportError:
 
 LOGIN_URL = "https://auth.afip.gob.ar/contribuyente_/login.xhtml"
 PORTAL_SEARCH = "#buscadorInput"
+NEW_DRAFT = "#btn_nuevo_borrador"
+DRAFT_FORM = "#btn_carga"
 PLAYWRIGHT_MISSING = "Playwright is not installed. Run `pip install playwright && playwright install chromium`."
 CREDENTIALS_MISSING = "Missing CUIL or Clave Fiscal credentials in environment (.env)."
 
@@ -35,3 +37,18 @@ def open_siradig(page: Any, cuil: str, clave_fiscal: str) -> Any:
     if reminder.is_visible():
         reminder.click()
     return siradig
+
+
+def open_draft_form(siradig: Any, fiscal_year: int) -> None:
+    """From the home screen, opens the draft F.572 of the period shown.
+
+    SiRADIG offers "Crear Nuevo Borrador" (a copy of the last presentation) at the start of every
+    session; the draft only persists once something is saved in it.
+    """
+    if f"Período {fiscal_year}" not in siradig.inner_text("#contenido"):
+        raise RuntimeError(f"SiRADIG is not showing fiscal period {fiscal_year}.")
+    if not siradig.locator(DRAFT_FORM).is_visible():
+        siradig.click(NEW_DRAFT)
+        siradig.wait_for_selector(DRAFT_FORM, state="visible", timeout=15000)
+    siradig.click(DRAFT_FORM)
+    siradig.wait_for_load_state("load")

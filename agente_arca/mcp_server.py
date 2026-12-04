@@ -1,17 +1,22 @@
 """MCP server exposing the invoice extraction, validation and deduction engine as tools."""
 
 import functools
+import inspect
 from typing import Any
 
+import anyio
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from . import history
+from .browser.siradig_dependents import add_dependent
 from .categories import CATEGORY_RULES
 from .engine.deduction_calculator import compute_batch_deductions, compute_deduction
 from .engine.deduction_calculator import generate_siradig_payload as build_payload
+from .engine.dependents import check_dependent
 from .engine.fiscal_parameters import get_fiscal_caps
 from .models.deduction import AnnualDeductionSummary, DeductionResult
+from .models.dependent import DependentCheck, DependentRequest, DependentUploadResult
 from .models.f572 import DependentModel, F572Data
 from .models.invoice import InvoiceData, InvoiceParseResult, SiRADIGCategory
 from .models.validation import ValidationResult
@@ -26,13 +31,25 @@ server = MCPServer(
         "validate them, and compute deductible amounts with their annual caps. "
         "Typical flow: parse_and_extract_invoice, review suggested_category and beneficiary_cuil, "
         "validate_deduction_eligibility, then compute_annual_summary over all valid invoices. "
-        "Nothing here logs in to ARCA or submits the form."
+        "The history tools read forms archived by the CLI. Only add_dependent_to_draft logs in to ARCA; "
+        "it writes to the draft F.572 when save is true and never sends the form to the employer."
     ),
 )
 
 
 def tool(fn):
     """Registers a tool whose ValueErrors reach the client as readable tool errors."""
+
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        async def async_wrapper(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except (ValueError, RuntimeError) as e:
+                raise ToolError(str(e)) from e
+
+        return server.tool()(async_wrapper)
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
@@ -178,6 +195,47 @@ def plan_next_fiscal_year(from_year: int | None = None) -> dict[str, Any]:
 def compare_fiscal_years(base_year: int, other_year: int) -> dict[str, Any]:
     """Compare two archived years: concept totals, vendors that appear in only one, and dependents."""
     return history.compare_years(history.load_year(base_year), history.load_year(other_year))
+
+
+@tool
+def check_dependent_eligibility(dependent: DependentRequest, fiscal_year: int | None = None) -> DependentCheck:
+    """Check whether a relative can be declared as a family dependent, and estimate the yearly deduction.
+
+    Applies the conditions of the F.572: resident, annual income up to the ganancia no imponible,
+    children under 18, one spouse or partner. Runs offline.
+    """
+    settings = get_settings()
+    return check_dependent(dependent, fiscal_year or settings.fiscal_year, settings.dependents)
+
+
+@tool
+async def add_dependent_to_draft(
+    dependent: DependentRequest, fiscal_year: int | None = None, save: bool = False
+) -> DependentUploadResult:
+    """Register a family dependent in section 1 of the draft F.572 in SiRADIG.
+
+    Logs in with the credentials in .env and opens a browser. With save=false (default) the form is
+    filled and captured in a screenshot without saving, to review first. With save=true the dependent is
+    saved in the draft. The form is never sent to the employer: the taxpayer does that from SiRADIG.
+    """
+    settings = get_settings()
+    year = fiscal_year or settings.fiscal_year
+    check = check_dependent(dependent, year, settings.dependents)
+    if not check.eligible:
+        return DependentUploadResult(saved=False, message="; ".join(check.errors), check=check)
+    result = await anyio.to_thread.run_sync(
+        functools.partial(
+            add_dependent,
+            settings.arca_cuil,
+            settings.arca_clave_fiscal,
+            dependent,
+            year,
+            dry_run=not save,
+            slow_mo=settings.browser_slowmo_ms,
+        )
+    )
+    result.check = check
+    return result
 
 
 def main() -> None:
