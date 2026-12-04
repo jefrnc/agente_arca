@@ -61,6 +61,7 @@ def add_dependent(
     request: DependentRequest,
     fiscal_year: int,
     dry_run: bool = False,
+    accept_observations: bool = False,
     headless: bool = False,
     slow_mo: int = 0,
     screenshots_dir: str = "screenshots",
@@ -95,13 +96,15 @@ def add_dependent(
                     screenshot_path=str(shot),
                 )
             try:
-                session.save_form(siradig)
+                observations = session.save_form(siradig, accept_observations)
             except RuntimeError as e:
                 siradig.screenshot(path=str(shot), full_page=True)
                 logger.warning(f"Dependent not saved: {e}")
                 return DependentUploadResult(saved=False, person=person, message=str(e), screenshot_path=str(shot))
-            return DependentUploadResult(
-                saved=True, person=person, message="Dependent saved in the draft F.572.", screenshot_path=str(shot)
-            )
+            siradig.screenshot(path=str(shot), full_page=True)
+            message = "Dependent saved in the draft F.572."
+            if observations:
+                message += " Observation confirmed: " + "; ".join(observations)
+            return DependentUploadResult(saved=True, person=person, message=message, screenshot_path=str(shot))
         finally:
             browser.close()

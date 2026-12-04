@@ -256,6 +256,7 @@ def cmd_add_dependent(args) -> int:
         request,
         fiscal_year,
         dry_run=args.dry_run,
+        accept_observations=args.accept_observations,
         headless=args.headless,
         slow_mo=settings.browser_slowmo_ms,
     )
@@ -318,6 +319,11 @@ def build_parser() -> argparse.ArgumentParser:
     dependent.add_argument("--percentage", type=int, choices=[50, 100], default=100)
     dependent.add_argument("--other-parent-cuit", help="Required when the percentage is 50")
     dependent.add_argument("--this-year-only", action="store_true", help="Do not carry it to following years")
+    dependent.add_argument(
+        "--accept-observations",
+        action="store_true",
+        help="Save even when SiRADIG warns about the dependent (ARCA may review the deduction)",
+    )
     for p in (dependent, upload):
         p.add_argument("--dry-run", action="store_true", help="Fill the form and stop before saving")
     pipeline = sub.add_parser("pipeline", help="Run sync, extraction, validation and optionally the upload")

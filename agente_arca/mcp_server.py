@@ -210,13 +210,20 @@ def check_dependent_eligibility(dependent: DependentRequest, fiscal_year: int | 
 
 @tool
 async def add_dependent_to_draft(
-    dependent: DependentRequest, fiscal_year: int | None = None, save: bool = False
+    dependent: DependentRequest,
+    fiscal_year: int | None = None,
+    save: bool = False,
+    accept_observations: bool = False,
 ) -> DependentUploadResult:
     """Register a family dependent in section 1 of the draft F.572 in SiRADIG.
 
     Logs in with the credentials in .env and opens a browser. With save=false (default) the form is
     filled and captured in a screenshot without saving, to review first. With save=true the dependent is
     saved in the draft. The form is never sent to the employer: the taxpayer does that from SiRADIG.
+
+    SiRADIG may answer with an observation (for example, the person is registered in Monotributo).
+    It is returned in `message` and nothing is saved. Set accept_observations=true only after the
+    taxpayer has read it and decided to declare the dependent anyway.
     """
     settings = get_settings()
     year = fiscal_year or settings.fiscal_year
@@ -231,6 +238,7 @@ async def add_dependent_to_draft(
             dependent,
             year,
             dry_run=not save,
+            accept_observations=accept_observations,
             slow_mo=settings.browser_slowmo_ms,
         )
     )

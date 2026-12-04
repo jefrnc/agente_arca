@@ -130,8 +130,13 @@ class TestDependentForm(unittest.TestCase):
         self.assertIn("Monotributo", str(raised.exception))
         page.click.assert_called_once()
 
-        page.expect_response.return_value.__enter__.return_value.value.json.return_value = {"estado": "ok"}
-        siradig_dependents.session.save_form(page)
+        answer = page.expect_response.return_value.__enter__.return_value.value.json
+        observed = answer.return_value
+        answer.side_effect = [observed, {"estado": "ok"}]
+        page.click.reset_mock()
+        confirmed = siradig_dependents.session.save_form(page, accept_observations=True)
+        self.assertEqual(page.click.call_count, 2)
+        self.assertIn("Monotributo", confirmed[0])
 
     @mock.patch.object(siradig_dependents.session, "sync_playwright", mock.MagicMock())
     def test_missing_credentials(self):
